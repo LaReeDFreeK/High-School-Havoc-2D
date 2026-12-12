@@ -1,0 +1,8 @@
+{
+  "name": "high-school-havoc-v3",
+  "version": "3.0.0",
+  "description": "Multiplayer top-down school simulator with a semi-open town",
+  "main": "server.js",
+  "scripts": {"start": "node server.js"},
+  "dependencies": {"express": "^4.21.2", "socket.io": "^4.8.1"}
+}

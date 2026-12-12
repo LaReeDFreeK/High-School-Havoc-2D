@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>High School Havoc V3 — Sneak Out</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101018;color:#fff;font-family:monospace;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated}
+.panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:radial-gradient(#303044,#08080e);z-index:5}
+h1{font-size:clamp(34px,7vw,72px);color:#ff4949;text-shadow:5px 5px #700;margin:0 0 10px}
+button,input{font:18px monospace;padding:13px 18px;margin:7px;border:3px solid white}
+button{background:#bd2929;color:white;cursor:pointer}button:hover{background:#ff5252}
+input{width:min(310px,80vw);background:#171923;color:white}
+.help{color:#bbb;line-height:1.8;font-size:13px}.hidden{display:none!important}
+#hud{position:fixed;z-index:2;top:10px;left:10px;padding:10px 13px;background:#101018dd;border:2px solid #777;line-height:1.65;font-size:13px;pointer-events:none}
+#status{position:fixed;z-index:3;top:10px;right:10px;background:#101018dd;padding:8px 12px;color:#9ee7a4}
+#notice{position:fixed;z-index:3;top:18%;width:100%;text-align:center;color:#ff5555;font-size:20px;text-shadow:2px 2px #000;pointer-events:none}
+#leader{position:fixed;right:10px;top:52px;z-index:2;background:#101018bb;padding:8px;font-size:11px;max-width:190px;pointer-events:none}
+#maptip{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:2;background:#101018dd;padding:7px 12px;font-size:12px;pointer-events:none}
+#over{background:radial-gradient(#4a2020,#08080e)}
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="320"></canvas>
+<div id="menu" class="panel">
+ <h1>HIGH SCHOOL HAVOC</h1><p>VERSION 3: THE GREAT ESCAPE</p>
+ <input id="name" maxlength="18" placeholder="Your name (optional)">
+ <button id="play">ENTER THE SCHOOL</button>
+ <div class="help">WASD / arrows: move · SPACE: sprint · SHIFT: sneak<br>LEFT MOUSE: punch · E: interact at the school gate<br><br>Explore the school, sneak past staff, and slip outside.<br>The town is semi-open: park, shops, streets and alleys.</div>
+ <p id="menuStatus" class="help">Connecting to multiplayer server...</p>
+</div>
+<div id="hud" class="hidden">
+ <div>HEALTH: <span id="health">100</span></div><div>REPUTATION: <span id="rep">0</span></div>
+ <div>STAFF ALERT: <span id="alert">0</span>%</div><div>WARNINGS: <span id="wanted">0</span>/3</div>
+ <div>LOCATION: <span id="area">School</span></div><div>ONLINE: <span id="online">1</span></div>
+</div>
+<div id="status" class="hidden">● CONNECTED</div><div id="leader" class="hidden"></div>
+<div id="notice"></div><div id="maptip" class="hidden">SHIFT sneak · SPACE sprint · E use gate</div>
+<div id="over" class="panel hidden"><h1>EXPELLED!</h1><p>The principal has ended your school run.</p><button id="back">BACK TO MENU</button></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+const W=480,H=320,world={w:1600,h:1200},$=id=>document.getElementById(id),socket=io();
+let connected=false,playing=false,me=null,players={},npcs=[],camera={x:0,y:0},keys={},mouse={x:240,y:160,down:false},lastPunch=0,lastInput=0,noticeUntil=0;
+function msg(t){$('notice').textContent=t;noticeUntil=Date.now()+1900}
+socket.on('connect',()=>{connected=true;$('menuStatus').textContent='Server connected. Ready to play.'});
+socket.on('disconnect',()=>{connected=false;$('menuStatus').textContent='Server disconnected. Start/reconnect to the server.';$('status').textContent='● DISCONNECTED'});
+socket.on('state',s=>{players=s.players||{};npcs=s.npcs||[];me=players[s.id]||me;if(me){$('health').textContent=me.health;$('rep').textContent=me.reputation;$('alert').textContent=me.alert;$('wanted').textContent=me.warnings;$('area').textContent=me.outside?'Town':'School'}$('online').textContent=Object.keys(players).length});
+socket.on('joined',d=>{me=d.player;playing=true;$('menu').classList.add('hidden');$('over').classList.add('hidden');$('hud').classList.remove('hidden');$('status').classList.remove('hidden');$('leader').classList.remove('hidden');$('maptip').classList.remove('hidden');msg('Find the south gate. Sneak out if staff are nearby!')});
+socket.on('notice',d=>{if(d.text)msg(d.text)});
+socket.on('expelled',()=>{playing=false;$('over').classList.remove('hidden');$('hud').classList.add('hidden');$('status').classList.add('hidden');$('leader').classList.add('hidden');$('maptip').classList.add('hidden')});
+$('play').onclick=()=>{if(!connected){$('menuStatus').textContent='Server not connected. Run npm start first.';return}socket.emit('join',{name:$('name').value.trim()})};
+$('back').onclick=()=>{socket.emit('leave');playing=false;$('over').classList.add('hidden');$('menu').classList.remove('hidden');$('hud').classList.add('hidden');$('status').classList.add('hidden');$('leader').classList.add('hidden');$('maptip').classList.add('hidden')};
+window.addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault();if(e.key.toLowerCase()==='e'&&playing)socket.emit('interact')});
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('mousemove',e=>{const r=canvas.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height});
+canvas.addEventListener('mousedown',e=>{if(e.button===0)mouse.down=true});window.addEventListener('mouseup',e=>{if(e.button===0)mouse.down=false});
+function inputLoop(){if(playing&&me){socket.emit('input',{up:!!(keys.w||keys.arrowup),down:!!(keys.s||keys.arrowdown),left:!!(keys.a||keys.arrowleft),right:!!(keys.d||keys.arrowright),sprint:!!keys[' '],sneak:!!keys.shift})}if(playing&&mouse.down&&Date.now()-lastPunch>280){lastPunch=Date.now();socket.emit('punch',{x:mouse.x+camera.x,y:mouse.y+camera.y})}}
+setInterval(inputLoop,50);
+function box(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),w,h)}
+function label(t,x,y,size=14,c='#3b3028'){ctx.fillStyle=c;ctx.font=`bold ${size}px monospace`;ctx.fillText(t,x,y)}
+function drawWorld(){
+ box(0,0,world.w,world.h,'#628c59');
+ // town ground grid
+ for(let x=0;x<world.w;x+=32)for(let y=0;y<world.h;y+=32)box(x,y,32,32,((x+y)/32)%2===0?'#91a66a':'#879d62');
+ // roads and pavements
+ box(0,900,1600,150,'#4b4c50');box(0,885,1600,15,'#c5c2ad');box(0,1050,1600,15,'#c5c2ad');
+ box(720,0,160,1200,'#4b4c50');box(704,0,16,1200,'#c5c2ad');box(880,0,16,1200,'#c5c2ad');
+ for(let y=20;y<1180;y+=55)box(797,y,5,28,'#e4d8a0');
+ // school campus, north of road
+ box(180,150,1240,700,'#6e965f');
+ box(300,230,420,230,'#4b3430');box(310,240,400,210,'#b7ad98');
+ box(880,230,390,230,'#4b3430');box(890,240,370,210,'#b7ad98');
+ box(300,570,420,220,'#4b3430');box(310,580,400,200,'#b7ad98');
+ box(880,570,390,220,'#4b3430');box(890,580,370,200,'#b7ad98');
+ box(730,230,140,560,'#d8c9a8');
+ // school desks
+ for(let x=340;x<690;x+=65)for(let y=275;y<430;y+=60){box(x,y,35,20,'#80684c');box(x+5,y+4,25,4,'#d5a66c')}
+ // courtyard and hoops
+ box(350,480,280,75,'#bb7b4a');ctx.strokeStyle='#f0e0c1';ctx.strokeRect(350,480,280,75);
+ // gate and fence
+ box(180,835,1240,12,'#4b3930');for(let x=190;x<1410;x+=28)box(x,820,4,28,'#4b3930');
+ box(755,815,90,42,'#b58b4f');box(765,825,70,30,'#44392e');label('SCHOOL GATE',720,805,12);
+ // outside park
+ box(100,1010,520,160,'#4d8950');label('RIVERSIDE PARK',220,1080,15,'#e4f0d5');
+ for(let x=145;x<580;x+=95){box(x,1060,10,30,'#69432a');box(x-13,1040,36,30,'#28613b')}
+ // shops and houses in town
+ const buildings=[[100,70,150,105,'#a75c4b','CORNER SHOP'],[1150,70,220,120,'#8b765e','ARCADE'],[70,650,180,130,'#9a7951','DINER'],[1120,650,220,130,'#687e9d','APARTMENTS'],[980,1010,210,130,'#a75c4b','MINI MART'],[300,1020,170,110,'#8b765e','BUS STOP']];
+ for(const b of buildings){box(b[0],b[1],b[2],b[3],'#463c38');box(b[0]+7,b[1]+7,b[2]-14,b[3]-14,b[4]);label(b[5],b[0]+10,b[1]+25,10,'#fff')}
+ // trees / benches
+ for(let x=40;x<1550;x+=115)for(let y=40;y<1160;y+=125)if((x+y)%4===0){box(x,y+8,8,16,'#69432a');box(x-8,y-8,24,22,'#28613b')}
+ label('MAIN BUILDING',420,220,15);label('LIBRARY',1000,220,15);label('CAFETERIA',420,565,15);label('GYM',1010,565,15);
+}
+function person(p,isMe=false){
+ const x=Math.round(p.x),y=Math.round(p.y);
+ box(x-7,y+7,15,5,'#34343466');box(x-6,y-4,12,13,isMe?'#3178ec':p.type==='teacher'?'#282d48':p.color||'#d95763');
+ box(x-5,y-12,10,9,'#e6b18b');box(x-5,y-13,10,3,'#42342c');box(x-3,y-9,2,2,'#222');box(x+2,y-9,2,2,'#222');
+ box(x-5,y+9,4,6,'#292b3c');box(x+2,y+9,4,6,'#292b3c');
+ if(p.type==='teacher'&&!isMe)box(x-3,y-17,6,3,'#ffdd45');
+ if(Math.hypot(p.x-me.x,p.y-me.y)<135){ctx.fillStyle='#fff';ctx.font='7px monospace';ctx.textAlign='center';ctx.fillText(p.name,x,y-20);ctx.textAlign='left'}
+ if(isMe){ctx.fillStyle='#fff';ctx.font='8px monospace';ctx.textAlign='center';ctx.fillText(p.name,x,y-21);ctx.textAlign='left'}
+}
+function draw(){
+ if(!me){requestAnimationFrame(draw);return}
+ camera.x=Math.max(0,Math.min(world.w-W,me.x-W/2));camera.y=Math.max(0,Math.min(world.h-H,me.y-H/2));
+ // pixelated motion trails
+ ctx.fillStyle='rgba(12,12,20,.27)';ctx.fillRect(0,0,W,H);
+ ctx.save();ctx.translate(-Math.floor(camera.x),-Math.floor(camera.y));drawWorld();
+ const all=[...npcs,...Object.values(players)].sort((a,b)=>a.y-b.y);for(const p of all)person(p,p.id===me.id);
+ ctx.restore();
+ if(Date.now()>noticeUntil)$('notice').textContent='';
+ $('leader').innerHTML='<b>PLAYERS HERE</b><br>'+Object.values(players).slice(0,9).map(p=>p.name+(p.id===me.id?' (YOU)':'')).join('<br>');
+ requestAnimationFrame(draw);
+}
+draw();
+})();
+</script>
+</body></html>
